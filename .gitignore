@@ -36,4 +36,5 @@ werewolf
 
 # Log files
 *.log
+logs/
 env

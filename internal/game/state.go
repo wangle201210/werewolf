@@ -228,22 +228,94 @@ func (s *GameState) GetRecentEvents(playerID int) string {
 		return ""
 	}
 
-	// 最近的公开事件（根据角色过滤）
-	sb.WriteString(fmt.Sprintf("最近事件:\n"))
-	start := len(s.History) - 100 // 避免上下文过长
-	if start < 0 {
-		start = 0
-	}
-	start = 0
-	for _, event := range s.History[start:] {
-		// 过滤事件：只显示公开信息
+	// 按回合分组显示事件
+	sb.WriteString("=== 历史事件回顾 ===\n\n")
+
+	eventsByRound := make(map[int][]GameEvent)
+	for _, event := range s.History {
 		if s.isPublicEvent(event, currentPlayer) {
-			if action, ok := event.Details.(Action); ok {
-				sb.WriteString(fmt.Sprintf("- %s \n", action.String()))
-			} else {
-				sb.WriteString(fmt.Sprintf("- %s \n", event.Message))
+			eventsByRound[event.Round] = append(eventsByRound[event.Round], event)
+		}
+	}
+
+	// 只显示最近N回合的事件，避免上下文过长
+	startRound := s.CurrentRound - 10
+	if startRound < 1 {
+		startRound = 1
+	}
+
+	for round := startRound; round <= s.CurrentRound; round++ {
+		events := eventsByRound[round]
+		if len(events) == 0 {
+			continue
+		}
+
+		sb.WriteString(fmt.Sprintf("【第%d回合】\n", round))
+
+		// 分类显示事件
+		nightEvents := []GameEvent{}
+		daySpeeches := []GameEvent{}
+		voteEvents := []GameEvent{}
+		otherEvents := []GameEvent{}
+
+		for _, event := range events {
+			switch event.Phase {
+			case PhaseNight:
+				nightEvents = append(nightEvents, event)
+			case PhaseDay:
+				if event.Type == "speech" {
+					daySpeeches = append(daySpeeches, event)
+				} else {
+					otherEvents = append(otherEvents, event)
+				}
+			case PhaseVoting:
+				voteEvents = append(voteEvents, event)
+			default:
+				otherEvents = append(otherEvents, event)
 			}
 		}
+
+		// 显示夜晚事件
+		if len(nightEvents) > 0 {
+			sb.WriteString("  夜晚阶段:\n")
+			for _, event := range nightEvents {
+				if action, ok := event.Details.(Action); ok {
+					sb.WriteString(fmt.Sprintf("    - %s\n", action.String()))
+				} else {
+					sb.WriteString(fmt.Sprintf("    - %s\n", event.Message))
+				}
+			}
+		}
+
+		// 显示白天发言（简化显示）
+		if len(daySpeeches) > 0 {
+			sb.WriteString("  白天发言:\n")
+			for _, event := range daySpeeches {
+				if action, ok := event.Details.(Action); ok {
+					// 限制发言长度，避免上下文过长
+					content := action.Content
+					if len(content) > 1000 {
+						content = content[:1000] + "..."
+					}
+					sb.WriteString(fmt.Sprintf("    - 玩家%d: %s\n", action.PlayerID, content))
+				}
+			}
+		}
+
+		// 显示投票事件
+		if len(voteEvents) > 0 {
+			sb.WriteString("  投票阶段:\n")
+			for _, event := range voteEvents {
+				sb.WriteString(fmt.Sprintf("    - %s\n", event.Message))
+			}
+		}
+
+		// 显示其他事件
+		for _, event := range otherEvents {
+			sb.WriteString(fmt.Sprintf("  - %s\n", event.Message))
+		}
+
+		sb.WriteString("\n")
 	}
 
 	return sb.String()

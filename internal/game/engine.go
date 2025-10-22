@@ -77,7 +77,12 @@ func (e *Engine) ProcessNightAction(action Action) error {
 		if player.Role != RoleSeer {
 			return fmt.Errorf("只有预言家可以查验")
 		}
-		action.Content = fmt.Sprintf("玩家%d是%s", target.ID, target.GetCamp())
+		// 使用中文描述阵营，更清晰
+		campName := "好人阵营"
+		if target.GetCamp() == CampEvil {
+			campName = "狼人阵营"
+		}
+		action.Content = fmt.Sprintf("玩家%d是%s", target.ID, campName)
 		e.State.AddAction(action)
 		e.State.AddEvent("check", fmt.Sprintf("预言家查验了玩家%d", target.ID), action)
 

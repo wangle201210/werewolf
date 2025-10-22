@@ -87,26 +87,27 @@ func (a *Agent) decideWitchAction(ctx context.Context, state *game.GameState, st
 	// 第一步：询问是否使用解药
 	if canAntidote && killedPlayerID > 0 {
 		promptMsg := GetWitchAntidotePrompt(a.systemPrompt, staticInfo, recentEvents, killedPlayerID, a.player.ID)
-		response, err := a.chat(ctx, promptMsg)
+		targetID, err := a.askForTargetWithRetry(ctx, promptMsg, state, 3)
 		if err != nil {
 			return nil, err
 		}
 
-		response = strings.TrimSpace(strings.ToLower(response))
-
-		// 如果不是 "no" 或 "skip"，则认为是使用解药
-		if response != "no" && response != "skip" {
-			targetID := killedPlayerID // 默认救被刀的人
-
-			// 尝试解析数字
-			if id, err := strconv.Atoi(response); err == nil {
-				targetID = id
+		// 如果返回的目标ID > 0，表示要使用解药
+		if targetID > 0 {
+			// 验证目标是否是被刀的玩家
+			if targetID == killedPlayerID {
+				return &game.Action{
+					PlayerID: a.player.ID,
+					Type:     game.ActionSave,
+					TargetID: targetID,
+				}, nil
 			}
-
+			// 如果目标不是被刀的玩家，记录警告但仍然尝试救
+			fmt.Printf("警告: 女巫%d尝试救玩家%d，但被刀的是玩家%d\n", a.player.ID, targetID, killedPlayerID)
 			return &game.Action{
 				PlayerID: a.player.ID,
 				Type:     game.ActionSave,
-				TargetID: targetID,
+				TargetID: killedPlayerID, // 强制救被刀的人
 			}, nil
 		}
 	}
@@ -114,26 +115,21 @@ func (a *Agent) decideWitchAction(ctx context.Context, state *game.GameState, st
 	// 第二步：询问是否使用毒药
 	if canPoison {
 		promptMsg := GetWitchPoisonPrompt(a.systemPrompt, staticInfo, recentEvents, a.player.ID)
-		response, err := a.chat(ctx, promptMsg)
+		targetID, err := a.askForTargetWithRetry(ctx, promptMsg, state, 3)
 		if err != nil {
 			return nil, err
 		}
 
-		response = strings.TrimSpace(strings.ToLower(response))
-
-		// 如果不是 "no" 或 "skip"，则认为是使用毒药
-		if response != "no" && response != "skip" {
-			// 尝试解析数字
-			targetID, err := strconv.Atoi(response)
-			if err != nil {
-				return nil, fmt.Errorf("invalid poison target: %s", response)
+		// 如果返回的目标ID > 0，表示要使用毒药
+		if targetID > 0 {
+			target := state.GetPlayer(targetID)
+			if target != nil && target.IsAlive() {
+				return &game.Action{
+					PlayerID: a.player.ID,
+					Type:     game.ActionPoison,
+					TargetID: targetID,
+				}, nil
 			}
-
-			return &game.Action{
-				PlayerID: a.player.ID,
-				Type:     game.ActionPoison,
-				TargetID: targetID,
-			}, nil
 		}
 	}
 
@@ -196,36 +192,72 @@ func (a *Agent) chat(ctx context.Context, promptMessages PromptMessages) (string
 
 // askForTarget 询问目标玩家ID
 func (a *Agent) askForTarget(ctx context.Context, promptMessages PromptMessages, state *game.GameState) (int, error) {
-	response, err := a.chat(ctx, promptMessages)
-	if err != nil {
-		return 0, err
+	return a.askForTargetWithRetry(ctx, promptMessages, state, 1)
+}
+
+// askForTargetWithRetry 询问目标玩家ID（带重试机制）
+func (a *Agent) askForTargetWithRetry(ctx context.Context, promptMessages PromptMessages, state *game.GameState, maxRetries int) (int, error) {
+	var lastErr error
+
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		response, err := a.chat(ctx, promptMessages)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		// 解析响应，提取数字
+		targetID, parseErr := a.parseTargetID(response)
+		if parseErr != nil {
+			lastErr = parseErr
+			continue
+		}
+
+		// 允许返回0表示不行动/弃票
+		if targetID == 0 {
+			return 0, nil
+		}
+
+		// 验证目标玩家
+		target := state.GetPlayer(targetID)
+		if target != nil && target.IsAlive() {
+			return targetID, nil
+		}
+
+		// 目标无效，记录错误并重试
+		lastErr = fmt.Errorf("invalid target: player %d is not alive or does not exist", targetID)
 	}
 
-	// 尝试解析数字
+	// 所有重试都失败，返回错误
+	if lastErr != nil {
+		return 0, fmt.Errorf("failed to get valid target after %d attempts: %w", maxRetries, lastErr)
+	}
+
+	return 0, fmt.Errorf("failed to get valid target after %d attempts", maxRetries)
+}
+
+// parseTargetID 从LLM响应中解析目标ID
+func (a *Agent) parseTargetID(response string) (int, error) {
 	response = strings.TrimSpace(response)
-	targetID, err := strconv.Atoi(response)
-	if err != nil {
-		// 如果不是纯数字，尝试提取第一个数字
-		for _, word := range strings.Fields(response) {
-			if id, err := strconv.Atoi(word); err == nil {
-				targetID = id
-				break
-			}
+
+	// 移除常见的标点符号和前缀
+	response = strings.TrimPrefix(response, "玩家")
+	response = strings.TrimPrefix(response, "Player")
+	response = strings.Trim(response, ".,;:!?。，；：！？")
+
+	// 尝试直接解析为数字
+	if targetID, err := strconv.Atoi(response); err == nil {
+		return targetID, nil
+	}
+
+	// 尝试提取第一个数字
+	for _, word := range strings.Fields(response) {
+		// 清理单词
+		word = strings.Trim(word, ".,;:!?。，；：！？")
+		if id, err := strconv.Atoi(word); err == nil {
+			return id, nil
 		}
 	}
 
-	// 验证目标玩家
-	target := state.GetPlayer(targetID)
-	if target == nil || !target.IsAlive() {
-		// 如果目标无效，随机选择一个存活的玩家
-		alivePlayers := state.GetAlivePlayers()
-		for _, p := range alivePlayers {
-			if p.ID != a.player.ID {
-				return p.ID, nil
-			}
-		}
-		return 0, fmt.Errorf("no valid target found")
-	}
-
-	return targetID, nil
+	return 0, fmt.Errorf("could not parse target ID from response: %s", response)
 }

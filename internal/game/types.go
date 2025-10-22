@@ -102,9 +102,9 @@ type Action struct {
 func (a Action) String() string {
 	switch a.Type {
 	case ActionKill:
-		return fmt.Sprintf("晚上杀死玩家%d", a.TargetID)
+		return fmt.Sprintf("狼人选择杀死玩家%d", a.TargetID)
 	case ActionCheck:
-		return fmt.Sprintf("玩家%d选择查验玩家%d", a.PlayerID, a.TargetID)
+		return fmt.Sprintf("玩家%d查验玩家%d: %s", a.PlayerID, a.TargetID, a.Content)
 	case ActionProtect:
 		return fmt.Sprintf("玩家%d选择保护玩家%d", a.PlayerID, a.TargetID)
 	case ActionPoison:

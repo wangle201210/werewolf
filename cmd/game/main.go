@@ -25,7 +25,7 @@ func main() {
 
 	baseURL := os.Getenv("OPENAI_API_BASE")
 	// modelName = "deepseek-ai/DeepSeek-V3"
-	modelName = "Qwen/Qwen3-235B-A22B-Thinking-2507"
+	modelName = "Pro/deepseek-ai/DeepSeek-V3"
 	baseURL = "https://api.siliconflow.cn/v1"
 	// 创建游戏配置
 	// 标准6人局：2狼人 + 1预言家 + 1守卫 + 2村民
@@ -54,7 +54,7 @@ func main() {
 
 	// 创建控制器
 	controller := game.NewController(engine)
-
+	// thinking := false
 	// 为每个玩家创建 AI 代理
 	for _, player := range engine.State.Players {
 		// 创建 LLM 客户端
@@ -62,6 +62,7 @@ func main() {
 			APIKey:  apiKey,
 			Model:   modelName,
 			BaseURL: baseURL,
+			// EnableThinking: &thinking,
 		})
 		if err != nil {
 			log.Fatalf("创建 LLM 客户端失败: %v", err)

@@ -144,6 +144,22 @@ func (c *Controller) runNightPhase(ctx context.Context) error {
 		}
 	}
 
+	// 处理猎人开枪（如果有猎人死亡）
+	for _, playerID := range deadPlayers {
+		player := c.Engine.State.GetPlayer(playerID)
+		if player.Role == RoleHunter {
+			log.Println("\n--- 猎人技能触发 ---")
+			if err := c.handleHunterShoot(ctx, playerID); err != nil {
+				log.Printf("处理猎人技能失败: %v", err)
+			}
+
+			// 猎人开枪后，立即检查游戏是否结束
+			if c.Engine.CheckGameOver() {
+				return nil
+			}
+		}
+	}
+
 	c.Engine.State.NextPhase()
 	return nil
 }
@@ -236,8 +252,14 @@ func (c *Controller) runVotingPhase(ctx context.Context) error {
 
 		// 如果是猎人，触发技能
 		if player.Role == RoleHunter {
+			log.Println("\n--- 猎人技能触发 ---")
 			if err := c.handleHunterShoot(ctx, result.EliminatedID); err != nil {
 				log.Printf("处理猎人技能失败: %v", err)
+			}
+
+			// 猎人开枪后，立即检查游戏是否结束
+			if c.Engine.CheckGameOver() {
+				return nil
 			}
 		}
 	} else {
